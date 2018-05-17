@@ -27,7 +27,7 @@ import static org.junit.Assert.*;
  */
 public class GraphHopperWebIT {
 
-    public static final String KEY = System.getProperty("key", "missing key from command line, specify via -Dkey=$API_KEY");
+    public static final String KEY = System.getProperty("key", "REDACTED");
 
     private final GraphHopperWeb gh = new GraphHopperWeb();
     private final GraphHopperMatrixWeb ghMatrix = new GraphHopperMatrixWeb();

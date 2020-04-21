@@ -10,7 +10,6 @@ import org.junit.Test;
 
 import java.net.SocketTimeoutException;
 
-import static com.graphhopper.api.GraphHopperWebIT.KEY;
 import static org.junit.Assert.*;
 
 /**
@@ -18,6 +17,7 @@ import static org.junit.Assert.*;
  */
 public class GraphHopperGeocodingIT {
 
+    static final String KEY = System.getProperty("key", "REDACTED");
     GraphHopperGeocoding geocoding = new GraphHopperGeocoding();
 
     @Before

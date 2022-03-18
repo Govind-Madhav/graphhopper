@@ -17,23 +17,16 @@
  */
 package com.graphhopper.routing.util;
 
-import com.graphhopper.reader.OSMTurnRelation;
-import com.graphhopper.reader.ReaderRelation;
-import com.graphhopper.reader.ReaderWay;
 import com.graphhopper.reader.osm.conditional.DateRangeParser;
 import com.graphhopper.routing.ev.*;
 import com.graphhopper.routing.util.parsers.*;
-import com.graphhopper.storage.Graph;
 import com.graphhopper.storage.IntsRef;
-import com.graphhopper.storage.StorableProperties;
-import com.graphhopper.util.EdgeIteratorState;
 import com.graphhopper.util.PMap;
 
 import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.graphhopper.util.Helper.toLowerCase;
-import static java.util.Collections.emptyMap;
 
 /**
  * Manager class to register encoder, assign their flag values and check objects with all encoders
@@ -45,13 +38,10 @@ import static java.util.Collections.emptyMap;
  * @author Nop
  */
 public class EncodingManager implements EncodedValueLookup {
-    private final List<AbstractFlagEncoder> edgeEncoders = new ArrayList<>();
-    private final Map<String, EncodedValue> encodedValueMap = new LinkedHashMap<>();
-    private final List<RelationTagParser> relationTagParsers = new ArrayList<>();
-    private final List<TagParser> edgeTagParsers = new ArrayList<>();
-    private final Map<String, TurnCostParser> turnCostParsers = new LinkedHashMap<>();
+    private final List<FlagEncoder> edgeEncoders;
+    private final Map<String, EncodedValue> encodedValueMap;
+    private final Map<String, TurnCostParser> turnCostParsers;
     private final EncodedValue.InitializerConfig turnCostConfig;
-    private final EncodedValue.InitializerConfig relationConfig;
     private final EncodedValue.InitializerConfig edgeConfig;
 
     /**
@@ -90,38 +80,31 @@ public class EncodingManager implements EncodedValueLookup {
     }
 
     /**
-     * Create the EncodingManager from the provided GraphHopper location. Throws an
-     * IllegalStateException if it fails. Used if no EncodingManager specified on load.
-     */
-    public static EncodingManager create(EncodingManager.Builder builder, EncodedValueFactory evFactory, FlagEncoderFactory flagEncoderFactory, StorableProperties properties) {
-        String encodedValuesStr = properties.get("graph.encoded_values");
-        for (String evString : encodedValuesStr.split(",")) {
-            builder.addIfAbsent(evFactory, evString);
-        }
-        String flagEncoderValuesStr = properties.get("graph.flag_encoders");
-        for (String encoderString : flagEncoderValuesStr.split(",")) {
-            builder.addIfAbsent(flagEncoderFactory, encoderString);
-        }
-        return builder.build();
-    }
-
-    /**
      * Starts the build process of an EncodingManager
      */
     public static Builder start() {
         return new Builder();
     }
 
-    private EncodingManager() {
-        this.turnCostConfig = new EncodedValue.InitializerConfig();
-        this.relationConfig = new EncodedValue.InitializerConfig();
-        this.edgeConfig = new EncodedValue.InitializerConfig();
+    public EncodingManager(
+            List<FlagEncoder> edgeEncoders,
+            Map<String, EncodedValue> encodedValueMap,
+            Map<String, TurnCostParser> turnCostParsers,
+            EncodedValue.InitializerConfig turnCostConfig,
+            EncodedValue.InitializerConfig edgeConfig) {
+        this.edgeEncoders = edgeEncoders;
+        this.encodedValueMap = encodedValueMap;
+        this.turnCostParsers = turnCostParsers;
+        this.turnCostConfig = turnCostConfig;
+        this.edgeConfig = edgeConfig;
     }
 
-    public void releaseParsers() {
-        turnCostParsers.clear();
-        edgeTagParsers.clear();
-        relationTagParsers.clear();
+    private EncodingManager() {
+        this(
+                new ArrayList<>(), new LinkedHashMap<>(),
+                new LinkedHashMap<>(), new EncodedValue.InitializerConfig(),
+                new EncodedValue.InitializerConfig()
+        );
     }
 
     public static class Builder {
@@ -129,53 +112,9 @@ public class EncodingManager implements EncodedValueLookup {
         private DateRangeParser dateRangeParser;
         private final Map<String, AbstractFlagEncoder> flagEncoderMap = new LinkedHashMap<>();
         private final Map<String, EncodedValue> encodedValueMap = new LinkedHashMap<>();
-        private final Set<TagParser> tagParserSet = new LinkedHashSet<>();
-        private final List<TurnCostParser> turnCostParsers = new ArrayList<>();
-        private final List<RelationTagParser> relationTagParsers = new ArrayList<>();
 
         public Builder() {
             em = new EncodingManager();
-        }
-
-        public boolean addIfAbsent(FlagEncoderFactory factory, String flagEncoderString) {
-            check();
-            String key = flagEncoderString.split("\\|")[0].trim();
-            if (flagEncoderMap.containsKey(key))
-                return false;
-            FlagEncoder fe = parseEncoderString(factory, flagEncoderString);
-            flagEncoderMap.put(fe.toString(), (AbstractFlagEncoder) fe);
-            return true;
-        }
-
-        public boolean addIfAbsent(EncodedValueFactory factory, String encodedValueString) {
-            check();
-            String key = encodedValueString.split("\\|")[0].trim();
-            if (encodedValueMap.containsKey(key))
-                return false;
-            EncodedValue ev = parseEncodedValueString(factory, encodedValueString);
-            encodedValueMap.put(ev.getName(), ev);
-            return true;
-        }
-
-        public boolean addIfAbsent(TagParserFactory factory, String tagParserString) {
-            check();
-            tagParserString = tagParserString.trim();
-            if (tagParserString.isEmpty()) return false;
-
-            TagParser tagParser = em.parseEncodedValueString(factory, tagParserString);
-            return tagParserSet.add(tagParser);
-        }
-
-        public Builder addTurnCostParser(TurnCostParser parser) {
-            check();
-            turnCostParsers.add(parser);
-            return this;
-        }
-
-        public Builder addRelationTagParser(RelationTagParser tagParser) {
-            check();
-            relationTagParsers.add(tagParser);
-            return this;
         }
 
         public Builder add(FlagEncoder encoder) {
@@ -194,24 +133,6 @@ public class EncodingManager implements EncodedValueLookup {
             return this;
         }
 
-        /**
-         * This method adds the specified TagParser and automatically adds EncodedValues as requested in
-         * createEncodedValues.
-         */
-        public Builder add(TagParser tagParser) {
-            check();
-            if (!tagParserSet.add(tagParser))
-                throw new IllegalArgumentException("TagParser already exists: " + tagParser);
-
-            return this;
-        }
-
-        public Builder setDateRangeParser(DateRangeParser dateRangeParser) {
-            check();
-            this.dateRangeParser = dateRangeParser;
-            return this;
-        }
-
         private void check() {
             if (em == null)
                 throw new IllegalStateException("Cannot call method after Builder.build() was called");
@@ -226,18 +147,6 @@ public class EncodingManager implements EncodedValueLookup {
             for (EncodedValue ev : list) {
                 em.addEncodedValue(ev, withNamespace);
             }
-            em.edgeTagParsers.add(tagParser);
-        }
-
-        private void _addRelationTagParser(RelationTagParser tagParser) {
-            List<EncodedValue> list = new ArrayList<>();
-            tagParser.createRelationEncodedValues(em, list);
-            for (EncodedValue ev : list) {
-                ev.init(em.relationConfig);
-            }
-            em.relationTagParsers.add(tagParser);
-
-            _addEdgeTagParser(tagParser, false);
         }
 
         private void _addTurnCostParser(TurnCostParser parser) {
@@ -255,14 +164,6 @@ public class EncodingManager implements EncodedValueLookup {
 
         public EncodingManager build() {
             check();
-
-            for (RelationTagParser tagParser : relationTagParsers) {
-                _addRelationTagParser(tagParser);
-            }
-
-            for (TagParser tagParser : tagParserSet) {
-                _addEdgeTagParser(tagParser, false);
-            }
 
             for (EncodedValue ev : encodedValueMap.values()) {
                 em.addEncodedValue(ev, false);
@@ -286,7 +187,7 @@ public class EncodingManager implements EncodedValueLookup {
             if (dateRangeParser == null)
                 dateRangeParser = new DateRangeParser(DateRangeParser.createCalendar());
 
-            for (AbstractFlagEncoder encoder : flagEncoderMap.values()) {
+            for (FlagEncoder encoder : flagEncoderMap.values()) {
                 if (encoder instanceof RoadsFlagEncoder) {
                     // TODO Later these EncodedValues can be added independently of RoadsFlagEncoder. Maybe add a foot_access and hgv_access? and remove the others "xy$access"
                     if (!em.hasEncodedValue("car_access"))
@@ -295,24 +196,20 @@ public class EncodingManager implements EncodedValueLookup {
                         _addEdgeTagParser(new DefaultTagParserFactory().create("bike_access", new PMap()), false);
                 } else if (encoder instanceof BikeCommonFlagEncoder) {
                     if (!em.hasEncodedValue(RouteNetwork.key("bike")))
-                        _addRelationTagParser(new OSMBikeNetworkTagParser());
+                        _addEdgeTagParser(new OSMBikeNetworkTagParser(), false);
                     if (!em.hasEncodedValue(GetOffBike.KEY))
                         _addEdgeTagParser(new OSMGetOffBikeParser(), false);
                     if (!em.hasEncodedValue(Smoothness.KEY))
                         _addEdgeTagParser(new OSMSmoothnessParser(), false);
                 } else if (encoder instanceof FootFlagEncoder) {
                     if (!em.hasEncodedValue(RouteNetwork.key("foot")))
-                        _addRelationTagParser(new OSMFootNetworkTagParser());
+                        _addEdgeTagParser(new OSMFootNetworkTagParser(), false);
                 }
             }
 
             for (AbstractFlagEncoder encoder : flagEncoderMap.values()) {
                 encoder.init(dateRangeParser);
                 em.addEncoder(encoder);
-            }
-
-            for (TurnCostParser parser : turnCostParsers) {
-                _addTurnCostParser(parser);
             }
 
             // FlagEncoder can demand TurnCostParsers => add them after the explicitly added ones
@@ -345,29 +242,6 @@ public class EncodingManager implements EncodedValueLookup {
         }
         PMap configuration = new PMap(entryVal);
         return factory.createFlagEncoder(encoderString, configuration);
-    }
-
-    static EncodedValue parseEncodedValueString(EncodedValueFactory factory, String encodedValueString) {
-        if (!encodedValueString.equals(toLowerCase(encodedValueString)))
-            throw new IllegalArgumentException("Use lower case for EncodedValues: " + encodedValueString);
-
-        encodedValueString = encodedValueString.trim();
-        if (encodedValueString.isEmpty())
-            throw new IllegalArgumentException("EncodedValue cannot be empty. " + encodedValueString);
-
-        EncodedValue evObject = factory.create(encodedValueString);
-        PMap map = new PMap(encodedValueString);
-        if (!map.has("version"))
-            throw new IllegalArgumentException("EncodedValue must have a version specified but it was " + encodedValueString);
-        return evObject;
-    }
-
-    private static TagParser parseEncodedValueString(TagParserFactory factory, String tagParserString) {
-        if (!tagParserString.equals(toLowerCase(tagParserString)))
-            throw new IllegalArgumentException("Use lower case for TagParser: " + tagParserString);
-
-        PMap map = new PMap(tagParserString);
-        return factory.create(tagParserString, map);
     }
 
     public int getIntsForFlags() {
@@ -416,17 +290,8 @@ public class EncodingManager implements EncodedValueLookup {
                 return encoder;
         }
         if (throwExc)
-            throw new IllegalArgumentException("FlagEncoder for " + name + " not found. Existing: " + toFlagEncodersAsString());
+            throw new IllegalArgumentException("FlagEncoder for " + name + " not found. Existing: " + edgeEncoders.stream().map(FlagEncoder::toString).collect(Collectors.joining(",")));
         return null;
-    }
-
-    /**
-     * Determine whether a way is routable for one of the added encoders.
-     *
-     * @return if at least one encoder consumes the specified way
-     */
-    public boolean acceptWay(ReaderWay way) {
-        return edgeEncoders.stream().anyMatch(encoder -> !encoder.getAccess(way).equals(Access.CAN_SKIP));
     }
 
     public enum Access {
@@ -449,39 +314,6 @@ public class EncodingManager implements EncodedValueLookup {
         }
     }
 
-    public IntsRef handleRelationTags(ReaderRelation relation, IntsRef relFlags) {
-        for (RelationTagParser relParser : relationTagParsers) {
-            relParser.handleRelationTags(relFlags, relation);
-        }
-        return relFlags;
-    }
-
-    public void handleTurnRelationTags(OSMTurnRelation turnRelation, TurnCostParser.ExternalInternalMap map, Graph graph) {
-        for (TurnCostParser parser : turnCostParsers.values()) {
-            parser.handleTurnRelationTags(turnRelation, map, graph);
-        }
-    }
-
-    /**
-     * Processes way properties of different kind to determine speed and direction.
-     *
-     * @param relationFlags The preprocessed relation flags is used to influence the way properties.
-     */
-    public IntsRef handleWayTags(ReaderWay way, IntsRef relationFlags) {
-        IntsRef edgeFlags = createEdgeFlags();
-        for (TagParser parser : edgeTagParsers) {
-            parser.handleWayTags(edgeFlags, way, relationFlags);
-        }
-        for (AbstractFlagEncoder encoder : edgeEncoders) {
-            encoder.handleWayTags(edgeFlags, way);
-            if (!edgeFlags.isEmpty()) {
-                Map<String, Object> nodeTags = way.getTag("node_tags", emptyMap());
-                encoder.handleNodeTags(edgeFlags, nodeTags);
-            }
-        }
-        return edgeFlags;
-    }
-
     @Override
     public String toString() {
         StringBuilder str = new StringBuilder();
@@ -490,35 +322,6 @@ public class EncodingManager implements EncodedValueLookup {
                 str.append(",");
 
             str.append(encoder.toString());
-        }
-
-        return str.toString();
-    }
-
-    public String toFlagEncodersAsString() {
-        StringBuilder str = new StringBuilder();
-        for (AbstractFlagEncoder encoder : edgeEncoders) {
-            if (str.length() > 0)
-                str.append(",");
-
-            str.append(encoder.toString())
-                    .append("|")
-                    .append(encoder.getPropertiesString());
-        }
-
-        return str.toString();
-    }
-
-    public String toEncodedValuesAsString() {
-        StringBuilder str = new StringBuilder();
-        for (EncodedValue ev : encodedValueMap.values()) {
-            if (!isSharedEncodedValues(ev))
-                continue;
-
-            if (str.length() > 0)
-                str.append(",");
-
-            str.append(ev.toString());
         }
 
         return str.toString();
@@ -546,11 +349,6 @@ public class EncodingManager implements EncodedValueLookup {
     @Override
     public int hashCode() {
         return Objects.hash(edgeEncoders, encodedValueMap);
-    }
-
-    public void applyWayTags(ReaderWay way, EdgeIteratorState edge) {
-        for (AbstractFlagEncoder encoder : edgeEncoders)
-            encoder.applyWayTags(way, edge);
     }
 
     public List<FlagEncoder> fetchEdgeEncoders() {

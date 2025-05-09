@@ -49,7 +49,7 @@ class LeafletComponent extends React.Component {
                 'sources': {
                     'raster-tiles-source': {
                         'type': 'raster',
-                        'tiles': ['https://tile.thunderforest.com/transport/{z}/{x}/{y}.png?apikey=88820e96998441019bb5876b601c6084']
+                        'tiles': ['https://tile.thunderforest.com/transport/{z}/{x}/{y}.png?apikey=REDACTED']
                     },
                     'gh-mvt': {
                         'type': 'vector',

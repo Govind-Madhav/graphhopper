@@ -1,0 +1,8 @@
+﻿Repository: graphhopper
+Source folder: E:\My projects\SIH-REPO\infrastructure\graphhopper
+Date: 2026-11-20 21:20:04
+
+Environment and credential files (restore to this exact repository-relative path):
+
+
+Each path is relative to this repository root. Do not rename it unless an application's setup instructions require a copy.
